@@ -92,7 +92,7 @@ class Fake {
 
             env.pop("VPS_TEST_FAIL")
             env["VPS_TEST_STATUS"] = "complete"
-            existing_answers = "example.com\n22\nalice\n2\nyes\nbob\nssh-ed25519 CCCC\n"
+            existing_answers = "example.com\n22\nalice\n2\nbob\nssh-ed25519 CCCC\n"
             added_key = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
                                        input=existing_answers, env=env, capture_output=True, text=True,
                                        encoding="utf-8", errors="replace", timeout=45)
@@ -100,6 +100,22 @@ class Fake {
             calls = (root / "calls").read_text(encoding="utf-8")
             self.assertIn("'add-key' 'bob'", calls)
             self.assertNotIn("'add-user' 'bob'", calls)
+
+            new_user_answers = "example.com\n22\nalice\n1\ncarol\nssh-ed25519 DDDD\nno\n"
+            added_user = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                                        input=new_user_answers, env=env, capture_output=True, text=True,
+                                        encoding="utf-8", errors="replace", timeout=45)
+            self.assertEqual(added_user.returncode, 0, added_user.stdout + added_user.stderr)
+            calls = (root / "calls").read_text(encoding="utf-8")
+            self.assertIn("'add-user' 'carol'", calls)
+
+            env.pop("VPS_TEST_STATUS")
+            (root / "calls").write_text("", encoding="utf-8")
+            cancelled = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                                       input="example.com\n22\nroot\nno\n", env=env, capture_output=True,
+                                       text=True, encoding="utf-8", errors="replace", timeout=45)
+            self.assertNotEqual(cancelled.returncode, 0)
+            self.assertNotIn("'prepare'", (root / "calls").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
