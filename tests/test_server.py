@@ -164,7 +164,8 @@ if [ "$1" = is-active ]; then exit 1; fi
         result = self.run_password_prompt("ab\x7fc\nac\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("**\b \b*", result.stdout)
-        self.assertIn("Повторите пароль: **", result.stdout)
+        self.assertIn("Новый пароль alice для sudo: ", result.stdout)
+        self.assertIn("Повторите новый пароль alice: **", result.stdout)
         self.assertNotIn("ac", result.stdout)
         self.assertEqual((self.root / "password-input").read_text(encoding="utf-8"), "alice:ac\n")
 
@@ -179,7 +180,7 @@ if [ "$1" = is-active ]; then exit 1; fi
         password = "Aё中"
         result = self.run_password_prompt(password + "\n" + password + "\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Повторите пароль: ***", result.stdout)
+        self.assertIn("Повторите новый пароль alice: ***", result.stdout)
         self.assertNotIn(password, result.stdout)
         self.assertEqual((self.root / "password-input").read_text(encoding="utf-8"), "alice:" + password + "\n")
 

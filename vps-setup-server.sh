@@ -82,9 +82,9 @@ read_masked_password() {
 set_user_password() {
   local name=$1 password='' confirmation='' attempt
   for attempt in 1 2 3; do
-    read_masked_password "Введите пароль для $name: "
+    read_masked_password "Новый пароль $name для sudo: "
     password=$REPLY; unset REPLY
-    read_masked_password 'Повторите пароль: '
+    read_masked_password "Повторите новый пароль $name: "
     confirmation=$REPLY; unset REPLY
     if [[ -n $password && $password == "$confirmation" ]]; then
       if ! printf '%s:%s\n' "$name" "$password" | chpasswd; then
@@ -118,7 +118,6 @@ configure_user() {
   if runuser -u "$name" -- sudo -k -n true 2>/dev/null; then
     die 'Другая настройка разрешает этому пользователю sudo без пароля.'
   fi
-  printf 'Задайте пароль пользователя %s для sudo.\n' "$name"
   set_user_password "$name"
   for encoded in "$@"; do
     install_key "$name" "$encoded" "$allow_existing"

@@ -95,7 +95,7 @@ function Invoke-Remote([string]$Login, [string]$Action, [string[]]$Arguments = @
         if ($part -cnotmatch '^[A-Za-z0-9_+=/,-]+$') { throw 'Недопустимый аргумент серверного скрипта.' }
     }
     $argsString = ($parts | ForEach-Object { "'$_'" }) -join ' '
-    $command = 'if [ "$(id -u)" -eq 0 ]; then bash ''{0}'' {1}; else sudo bash ''{0}'' {1}; fi' -f $RemotePath, $argsString
+    $command = 'if [ "$(id -u)" -eq 0 ]; then bash ''{0}'' {1}; else sudo -p ''%u'' bash ''{0}'' {1}; fi' -f $RemotePath, $argsString
     & $Ssh -tt -p $Port -o StrictHostKeyChecking=yes -l $Login $Server $command
     $script:RemoteExit = $LASTEXITCODE
 }
