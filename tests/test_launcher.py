@@ -1,0 +1,99 @@
+"""Smoke test the Windows launcher with fake SSH/SCP processes."""
+import os
+import base64
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+POWERSHELL = shutil.which("powershell.exe")
+
+
+@unittest.skipUnless(os.name == "nt" and POWERSHELL, "Windows PowerShell is required")
+class LauncherTests(unittest.TestCase):
+    def test_initial_setup_uses_admin_for_reboot_verification(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+            root = pathlib.Path(temp)
+            cs = root / "fake.cs"
+            cs.write_text(r'''
+using System;
+using System.Diagnostics;
+using System.IO;
+class Fake {
+    static int Main(string[] args) {
+        string command = string.Join(" ", args);
+        File.AppendAllText(Environment.GetEnvironmentVariable("VPS_TEST_LOG"), command + "\n");
+        if (command.Contains("PreferredAuthentications=none")) {
+            string helper = Environment.GetEnvironmentVariable("SSH_ASKPASS");
+            var start = new ProcessStartInfo(helper, "Password:");
+            start.UseShellExecute = false;
+            start.RedirectStandardOutput = true;
+            using (var child = Process.Start(start)) {
+                string output = child.StandardOutput.ReadToEnd();
+                child.WaitForExit();
+                if (child.ExitCode == 1 && output.Length == 0)
+                    File.AppendAllText(Environment.GetEnvironmentVariable("VPS_TEST_LOG"), "PASSWORD_PROMPT_REJECTED\n");
+            }
+            Console.Error.WriteLine("Permission denied");
+            return 255;
+        }
+        if (Environment.GetEnvironmentVariable("VPS_TEST_FAIL") == "harden" && command.Contains("'harden'")) return 42;
+        if (command.Contains("'status'")) return Environment.GetEnvironmentVariable("VPS_TEST_STATUS") == "complete" ? 13 : 10;
+        return 0;
+    }
+}
+''', encoding="utf-8")
+            exe = root / "fake.exe"
+            compile_command = "Add-Type -TypeDefinition (Get-Content -Raw -LiteralPath $env:VPS_TEST_CS) -OutputAssembly $env:VPS_TEST_EXE -OutputType ConsoleApplication"
+            env = os.environ.copy()
+            env.update(VPS_TEST_CS=str(cs), VPS_TEST_EXE=str(exe), VPS_TEST_LOG=str(root / "calls"))
+            subprocess.run([POWERSHELL, "-NoProfile", "-Command", compile_command],
+                           check=True, env=env, capture_output=True)
+            source = (ROOT / "setup-vps.ps1").read_text(encoding="utf-8-sig")
+            source = source.replace("(Get-Command ssh -ErrorAction Stop).Source", "'" + str(exe) + "'")
+            source = source.replace("(Get-Command scp -ErrorAction Stop).Source", "'" + str(exe) + "'")
+            script = root / "setup-vps.ps1"
+            script.write_bytes(b"\xef\xbb\xbf" + source.encode("utf-8"))
+            shutil.copy(ROOT / "vps-setup-server.sh", root / "vps-setup-server.sh")
+            answers = "example.com\n22\nroot\nyes\nalice\nssh-ed25519 AAAA\nyes\nssh-ed25519 BBBB\nno\n8080\n"
+            result = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                                    input=answers, env=env, capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=45)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            calls = (root / "calls").read_text(encoding="utf-8")
+            self.assertIn("PreferredAuthentications=none", calls)
+            self.assertIn("PasswordAuthentication=no", calls)
+            self.assertIn("PASSWORD_PROMPT_REJECTED", calls)
+            self.assertIn("StrictHostKeyChecking=yes", calls)
+            self.assertIn("'prepare' 'alice'", calls)
+            self.assertIn(base64.b64encode(b"ssh-ed25519 AAAA").decode("ascii"), calls)
+            self.assertIn(base64.b64encode(b"ssh-ed25519 BBBB").decode("ascii"), calls)
+            self.assertIn("'harden' '22' 'alice' '8080'", calls)
+            self.assertIn("-l alice example.com", calls)
+            self.assertIn("'finish' 'alice'", calls)
+
+            env["VPS_TEST_FAIL"] = "harden"
+            failed = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                                    input=answers.encode("ascii"), env=env, capture_output=True, timeout=45)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertTrue(any("Итог: не завершено".encode(encoding) in failed.stdout
+                                for encoding in ("utf-8", "cp866", "cp1251")))
+            self.assertIn(b"alice", failed.stdout)
+
+            env.pop("VPS_TEST_FAIL")
+            env["VPS_TEST_STATUS"] = "complete"
+            existing_answers = "example.com\n22\nalice\n2\nyes\nbob\nssh-ed25519 CCCC\n"
+            added_key = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                                       input=existing_answers, env=env, capture_output=True, text=True,
+                                       encoding="utf-8", errors="replace", timeout=45)
+            self.assertEqual(added_key.returncode, 0, added_key.stdout + added_key.stderr)
+            calls = (root / "calls").read_text(encoding="utf-8")
+            self.assertIn("'add-key' 'bob'", calls)
+            self.assertNotIn("'add-user' 'bob'", calls)
+
+
+if __name__ == "__main__":
+    unittest.main()
