@@ -77,8 +77,15 @@ function Copy-ServerScript([string]$Login) {
     $remoteHost = $Server
     if ($Server.Contains(':')) { $remoteHost = "[$Server]" }
     $destination = '{0}@{1}:{2}' -f $Login, $remoteHost, $RemotePath
-    & $Scp -P $Port -o StrictHostKeyChecking=yes -- $ServerScript $destination
-    if ($LASTEXITCODE -ne 0) { throw 'Не удалось передать серверный скрипт по SCP.' }
+    $tempScript = Join-Path ([IO.Path]::GetTempPath()) ('vps-setup-upload-' + [Guid]::NewGuid().ToString('N') + '.sh')
+    try {
+        $content = [IO.File]::ReadAllText($ServerScript, [Text.Encoding]::UTF8).Replace("`r`n", "`n")
+        [IO.File]::WriteAllText($tempScript, $content, (New-Object Text.UTF8Encoding($false)))
+        & $Scp -P $Port -o StrictHostKeyChecking=yes -- $tempScript $destination
+        if ($LASTEXITCODE -ne 0) { throw 'Не удалось передать серверный скрипт по SCP.' }
+    } finally {
+        if (Test-Path -LiteralPath $tempScript) { Remove-Item -LiteralPath $tempScript -Force }
+    }
 }
 
 function Invoke-Remote([string]$Login, [string]$Action, [string[]]$Arguments = @()) {

@@ -26,6 +26,10 @@ class Fake {
     static int Main(string[] args) {
         string command = string.Join(" ", args);
         File.AppendAllText(Environment.GetEnvironmentVariable("VPS_TEST_LOG"), command + "\n");
+        foreach (string arg in args) {
+            if (arg.EndsWith(".sh") && File.Exists(arg))
+                File.Copy(arg, Environment.GetEnvironmentVariable("VPS_TEST_UPLOAD"), true);
+        }
         if (command.Contains("PreferredAuthentications=none")) {
             string helper = Environment.GetEnvironmentVariable("SSH_ASKPASS");
             var start = new ProcessStartInfo(helper, "Password:");
@@ -49,7 +53,8 @@ class Fake {
             exe = root / "fake.exe"
             compile_command = "Add-Type -TypeDefinition (Get-Content -Raw -LiteralPath $env:VPS_TEST_CS) -OutputAssembly $env:VPS_TEST_EXE -OutputType ConsoleApplication"
             env = os.environ.copy()
-            env.update(VPS_TEST_CS=str(cs), VPS_TEST_EXE=str(exe), VPS_TEST_LOG=str(root / "calls"))
+            env.update(VPS_TEST_CS=str(cs), VPS_TEST_EXE=str(exe), VPS_TEST_LOG=str(root / "calls"),
+                       VPS_TEST_UPLOAD=str(root / "uploaded.sh"))
             subprocess.run([POWERSHELL, "-NoProfile", "-Command", compile_command],
                            check=True, env=env, capture_output=True)
             source = (ROOT / "setup-vps.ps1").read_text(encoding="utf-8-sig")
@@ -57,12 +62,14 @@ class Fake {
             source = source.replace("(Get-Command scp -ErrorAction Stop).Source", "'" + str(exe) + "'")
             script = root / "setup-vps.ps1"
             script.write_bytes(b"\xef\xbb\xbf" + source.encode("utf-8"))
-            shutil.copy(ROOT / "vps-setup-server.sh", root / "vps-setup-server.sh")
+            server_script = (ROOT / "vps-setup-server.sh").read_bytes().replace(b"\r\n", b"\n")
+            (root / "vps-setup-server.sh").write_bytes(server_script.replace(b"\n", b"\r\n"))
             answers = "example.com\n22\nroot\nyes\nalice\nssh-ed25519 AAAA\nyes\nssh-ed25519 BBBB\nno\n8080\n"
             result = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
                                     input=answers, env=env, capture_output=True, text=True,
                                     encoding="utf-8", errors="replace", timeout=45)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((root / "uploaded.sh").read_bytes(), server_script)
             calls = (root / "calls").read_text(encoding="utf-8")
             self.assertIn("PreferredAuthentications=none", calls)
             self.assertIn("PasswordAuthentication=no", calls)
