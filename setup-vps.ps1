@@ -81,7 +81,7 @@ function Copy-ServerScript([string]$Login) {
     try {
         $content = [IO.File]::ReadAllText($ServerScript, [Text.Encoding]::UTF8).Replace("`r`n", "`n")
         [IO.File]::WriteAllText($tempScript, $content, (New-Object Text.UTF8Encoding($false)))
-        & $Scp -P $Port -o StrictHostKeyChecking=yes -- $tempScript $destination
+        & $Scp -P $Port -o BatchMode=no -o StrictHostKeyChecking=yes @ConnectionAuthentication -- $tempScript $destination
         if ($LASTEXITCODE -ne 0) { throw 'Не удалось передать серверный скрипт по SCP.' }
     } finally {
         if (Test-Path -LiteralPath $tempScript) { Remove-Item -LiteralPath $tempScript -Force }
@@ -96,12 +96,12 @@ function Invoke-Remote([string]$Login, [string]$Action, [string[]]$Arguments = @
     }
     $argsString = ($parts | ForEach-Object { "'$_'" }) -join ' '
     $command = 'if [ "$(id -u)" -eq 0 ]; then bash ''{0}'' {1}; else sudo -p ''%u'' bash ''{0}'' {1}; fi' -f $RemotePath, $argsString
-    & $Ssh -tt -p $Port -o StrictHostKeyChecking=yes -l $Login $Server $command
+    & $Ssh -tt -p $Port -o BatchMode=no -o StrictHostKeyChecking=yes @ConnectionAuthentication -l $Login $Server $command
     $script:RemoteExit = $LASTEXITCODE
 }
 
 function Test-KeyLogin([string]$Login, [string]$Command = 'true') {
-    & $Ssh -T -p $Port -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 -l $Login $Server $Command
+    & $Ssh -T -p $Port -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 @KeyAuthentication -l $Login $Server $Command | Out-Host
     return ($LASTEXITCODE -eq 0)
 }
 
@@ -129,6 +129,8 @@ try {
     $Port = 0
     if (-not [int]::TryParse($portText, [ref]$Port) -or $Port -lt 1 -or $Port -gt 65535) { throw 'Недопустимый порт SSH.' }
     $Login = Read-UserName 'Пользователь для подключения [root]' 'root'
+    $KeyAuthentication = @('-o', 'PreferredAuthentications=publickey', '-o', 'PubkeyAuthentication=yes', '-o', 'ControlPath=none')
+    $ConnectionAuthentication = @('-o', 'PreferredAuthentications=publickey,keyboard-interactive,password', '-o', 'PubkeyAuthentication=yes', '-o', 'ControlPath=none')
     $RemotePath = '/tmp/vps-setup-{0}.sh' -f [Guid]::NewGuid().ToString('N')
     $ScheduledNow = $false
 
@@ -190,6 +192,7 @@ try {
         $status = 12
     }
     if ($status -eq 12) {
+        $ConnectionAuthentication = $KeyAuthentication
         # A rerun can schedule a reboot if execution stopped between saving the state and scheduling it.
         if (-not $Admin) { $Admin = $Login }
         if ($Admin -eq 'root') { throw 'Для продолжения подключитесь под созданным администратором.' }
@@ -208,6 +211,7 @@ try {
         Write-Host "  SSH: вход пользователя ${Admin} по ключу после перезагрузки проверен."
         Write-Host 'VPS настроен.'
     } elseif ($status -eq 13) {
+        $ConnectionAuthentication = $KeyAuthentication
         $CurrentStep = 'Выбор действия'
         Write-Host 'Первоначальная настройка завершена.'
         $choice = Read-Required 'Действие: 1 — добавить пользователя, 2 — добавить ключ [1]' '1'

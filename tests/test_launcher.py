@@ -45,6 +45,10 @@ class Fake {
             return 255;
         }
         if (Environment.GetEnvironmentVariable("VPS_TEST_FAIL") == "harden" && command.Contains("'harden'")) return 42;
+        if (Environment.GetEnvironmentVariable("VPS_TEST_FAIL") == "admin-key" && command.Contains("BatchMode=yes")) {
+            Console.WriteLine("SSH session output");
+            return 255;
+        }
         if (command.Contains("'status'")) return Environment.GetEnvironmentVariable("VPS_TEST_STATUS") == "complete" ? 13 : 10;
         return 0;
     }
@@ -75,6 +79,18 @@ class Fake {
             self.assertIn("PasswordAuthentication=no", calls)
             self.assertIn("PASSWORD_PROMPT_REJECTED", calls)
             self.assertIn("StrictHostKeyChecking=yes", calls)
+            for target in ("root@example.com:", "'status'", "'harden'"):
+                call = next(line for line in calls.splitlines() if target in line)
+                self.assertIn("BatchMode=no", call.split())
+                self.assertIn("PreferredAuthentications=publickey,keyboard-interactive,password", call.split())
+            admin_checks = [line for line in calls.splitlines() if "BatchMode=yes" in line]
+            self.assertGreaterEqual(len(admin_checks), 2)
+            for call in admin_checks:
+                self.assertIn("PreferredAuthentications=publickey", call.split())
+                self.assertIn("-l alice example.com", call)
+            for target in ("alice@example.com:", "'finish'"):
+                call = next(line for line in calls.splitlines() if target in line)
+                self.assertIn("PreferredAuthentications=publickey", call.split())
             self.assertIn("'prepare' 'alice'", calls)
             self.assertIn(base64.b64encode(b"ssh-ed25519 AAAA").decode("ascii"), calls)
             self.assertIn(base64.b64encode(b"ssh-ed25519 BBBB").decode("ascii"), calls)
@@ -98,7 +114,8 @@ class Fake {
                                        encoding="utf-8", errors="replace", timeout=45)
             self.assertEqual(added_key.returncode, 0, added_key.stdout + added_key.stderr)
             calls = (root / "calls").read_text(encoding="utf-8")
-            self.assertIn("'add-key' 'bob'", calls)
+            add_key = next(line for line in calls.splitlines() if "'add-key' 'bob'" in line)
+            self.assertIn("PreferredAuthentications=publickey", add_key.split())
             self.assertNotIn("'add-user' 'bob'", calls)
 
             new_user_answers = "example.com\n22\nalice\n1\ncarol\nssh-ed25519 DDDD\nno\n"
@@ -116,6 +133,14 @@ class Fake {
                                        text=True, encoding="utf-8", errors="replace", timeout=45)
             self.assertNotEqual(cancelled.returncode, 0)
             self.assertNotIn("'prepare'", (root / "calls").read_text(encoding="utf-8"))
+
+            env["VPS_TEST_FAIL"] = "admin-key"
+            (root / "calls").write_text("", encoding="utf-8")
+            admin_failed = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                                          input=answers, env=env, capture_output=True, text=True,
+                                          encoding="utf-8", errors="replace", timeout=45)
+            self.assertNotEqual(admin_failed.returncode, 0)
+            self.assertNotIn("'harden'", (root / "calls").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
