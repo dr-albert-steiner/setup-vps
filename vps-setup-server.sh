@@ -202,15 +202,17 @@ case ${1:-} in
     [[ $(phase) != new ]] || die 'Нечего восстанавливать.'
     save_phase preparing
     printf 'Настройка будет повторена с проверкой существующего пользователя.\n' ;;
+  update-packages)
+    [[ $(phase) == new || $(phase) == preparing ]] || die 'Первоначальная подготовка уже завершена.'
+    apt-get update
+    apt-get -y -o Dpkg::Options::=--force-confold upgrade
+    apt-get -y -o Dpkg::Options::=--force-confold install sudo openssh-server ufw unattended-upgrades ;;
   prepare)
     [[ $(phase) == new || $(phase) == preparing ]] || die 'Этап подготовки уже завершён.'
     name=${2:?}; shift 2; (( $# > 0 )) || die 'Нужен хотя бы один публичный SSH-ключ.'; valid_name "$name"
     if [[ -f $ADMIN && $(cat "$ADMIN") != "$name" ]]; then die "Ранее выбран другой администратор: $(cat "$ADMIN")."; fi
     printf '%s\n' "$name" > "$ADMIN"; chmod 644 "$ADMIN"
     save_phase preparing
-    apt-get update
-    apt-get -y -o Dpkg::Options::=--force-confold upgrade
-    apt-get -y -o Dpkg::Options::=--force-confold install sudo openssh-server ufw unattended-upgrades
     configure_user "$name" "$@"
     save_phase prepared
     printf 'Администратор %s настроен. Проверка входа будет выполнена с Windows.\n' "$name" ;;

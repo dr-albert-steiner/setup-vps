@@ -45,6 +45,7 @@ class Fake {
             return 255;
         }
         if (Environment.GetEnvironmentVariable("VPS_TEST_FAIL") == "harden" && command.Contains("'harden'")) return 42;
+        if (Environment.GetEnvironmentVariable("VPS_TEST_FAIL") == "update-packages" && command.Contains("'update-packages'")) return 42;
         if (Environment.GetEnvironmentVariable("VPS_TEST_FAIL") == "admin-key" && command.Contains("BatchMode=yes")) {
             Console.WriteLine("SSH session output");
             return 255;
@@ -91,7 +92,7 @@ class Fake {
             for target in ("alice@example.com:", "'finish'"):
                 call = next(line for line in calls.splitlines() if target in line)
                 self.assertIn("PreferredAuthentications=publickey", call.split())
-            self.assertIn("'prepare' 'alice'", calls)
+            self.assertLess(calls.index("'update-packages'"), calls.index("'prepare' 'alice'"))
             self.assertIn(base64.b64encode(b"ssh-ed25519 AAAA").decode("ascii"), calls)
             self.assertIn(base64.b64encode(b"ssh-ed25519 BBBB").decode("ascii"), calls)
             self.assertIn("'harden' '22' 'alice' '8080'", calls)
@@ -132,7 +133,18 @@ class Fake {
                                        input="example.com\n22\nroot\nno\n", env=env, capture_output=True,
                                        text=True, encoding="utf-8", errors="replace", timeout=45)
             self.assertNotEqual(cancelled.returncode, 0)
-            self.assertNotIn("'prepare'", (root / "calls").read_text(encoding="utf-8"))
+            self.assertNotIn("'update-packages'", (root / "calls").read_text(encoding="utf-8"))
+
+            env["VPS_TEST_FAIL"] = "update-packages"
+            (root / "calls").write_text("", encoding="utf-8")
+            update_failed = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                                           input=b"example.com\n22\nroot\nyes\n", env=env, capture_output=True, timeout=45)
+            self.assertNotEqual(update_failed.returncode, 0)
+            calls = (root / "calls").read_text(encoding="utf-8")
+            self.assertIn("'update-packages'", calls)
+            self.assertNotIn("'prepare'", calls)
+            self.assertFalse(any("Имя администратора VPS:".encode(encoding) in update_failed.stdout
+                                 for encoding in ("utf-8", "cp866", "cp1251")))
 
             env["VPS_TEST_FAIL"] = "admin-key"
             (root / "calls").write_text("", encoding="utf-8")

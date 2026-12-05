@@ -123,6 +123,8 @@ try {
     $Scp = (Get-Command scp -ErrorAction Stop).Source
     $ServerScript = Join-Path $PSScriptRoot 'vps-setup-server.sh'
     if (-not (Test-Path -LiteralPath $ServerScript -PathType Leaf)) { throw 'Рядом со скриптом не найден vps-setup-server.sh.' }
+    $CurrentStep = 'Подключение к VPS и проверка его состояния'
+    Write-Host "`n$CurrentStep"
     $Server = Read-Required 'IP-адрес или имя VPS'
     if ($Server -notmatch '^[A-Za-z0-9:][A-Za-z0-9.:%_-]*$') { throw 'Недопустимый адрес VPS.' }
     $portText = Read-Required 'Порт SSH [22]' '22'
@@ -156,22 +158,30 @@ try {
         $CurrentStep = 'Подтверждение и параметры первоначальной настройки'
         Write-Host 'Будут обновлены пакеты, создан администратор, настроены SSH, UFW и обновления безопасности; сервер перезагрузится.'
         if ((Read-Host 'Продолжить? Введите yes') -cne 'yes') { throw 'Операция отменена.' }
-        $Admin = Read-UserName 'Имя администратора'
+        $CurrentStep = 'Обновление пакетов и установка необходимых компонентов'
+        Write-Host "`n$CurrentStep"
+        Write-Host 'После обновления скрипт запросит данные администратора VPS.'
+        Invoke-Remote $Login 'update-packages'
+        if ($script:RemoteExit -ne 0) { throw 'Не удалось обновить пакеты. Повторите запуск.' }
+        $RunEvents.Add('Пакеты обновлены, необходимые компоненты установлены.')
+
+        $CurrentStep = 'Настройка администратора VPS'
+        Write-Host "`n$CurrentStep"
+        $Admin = Read-UserName 'Имя администратора VPS'
         if ($Admin -eq 'root') { throw 'Администратор должен быть отдельным пользователем.' }
         $Keys = @(Read-PublicKeys)
-        $CurrentStep = 'Обновления и настройка администратора'
         Invoke-Remote $Login 'prepare' (@($Admin) + $Keys)
         if ($script:RemoteExit -ne 0) { throw 'Подготовка прервана. Следующий запуск позволит продолжить её.' }
-        $RunEvents.Add('Обновления и настройка администратора: выполнены.')
+        $RunEvents.Add("Администратор VPS ${Admin} настроен.")
         $status = 11
     }
     if ($status -eq 11) {
-        $CurrentStep = 'Подготовка проверки администратора'
-        if (-not $Admin) { $Admin = Read-UserName 'Имя созданного администратора' }
-        Write-Host 'Проверка входа администратора по ключу...'
-        $CurrentStep = 'Проверка входа администратора по SSH'
+        $CurrentStep = 'Проверка входа администратора по SSH-ключу'
+        Write-Host "`n$CurrentStep"
+        if (-not $Admin) { $Admin = Read-UserName 'Имя созданного администратора VPS' }
         if (-not (Test-KeyLogin $Admin)) { throw 'Вход по ключу не прошёл. Проверьте ключи SSH-клиента; настройки SSH не изменены этим запуском.' }
         $RunEvents.Add("SSH: вход пользователя ${Admin} по ключу проверен.")
+        Write-Host "`nВыбор дополнительных портов и настройка SSH, межсетевого экрана и обновлений безопасности"
         $CurrentStep = 'Выбор дополнительных портов'
         $extraInput = Read-Host 'Дополнительные входящие TCP-порты через запятую [нет]'
         $extraPorts = @()
@@ -192,6 +202,7 @@ try {
         $status = 12
     }
     if ($status -eq 12) {
+        Write-Host "`nПерезагрузка и итоговая проверка"
         $ConnectionAuthentication = $KeyAuthentication
         # A rerun can schedule a reboot if execution stopped between saving the state and scheduling it.
         if (-not $Admin) { $Admin = $Login }
